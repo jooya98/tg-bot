@@ -1,0 +1,45 @@
+# Secrets
+.env
+.env.bak*
+cookies/
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Local test output
+.baseline-test.log
+*.log
+
+# Editor
+.vscode/
+.idea/
+
+# Local agent settings (keep CLAUDE.md, ignore machine-local overrides)
+.claude/settings.local.json
+
+# local backups
+*.bak
+*.bak-*
+
+# Custom extractor plugins (user-supplied; may be site-specific — keep private)
+/plugins/*
+!/plugins/.gitkeep
+
+# Go/Laravel runtime
+/backend/app
+/backend/storage/*.sqlite
+/backend/storage/*.db
+/backend/node_modules/
+/node_modules/

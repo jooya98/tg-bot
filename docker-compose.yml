@@ -1,0 +1,146 @@
+name: ${COMPOSE_PROJECT_NAME:-tgbot}
+
+x-app-environment: &app-environment
+  APP_ENV: ${APP_ENV:-production}
+  APP_DEBUG: ${APP_DEBUG:-false}
+  APP_KEY: ${APP_KEY:?APP_KEY must be configured in .env}
+  APP_URL: ${APP_URL:-http://127.0.0.1:8080}
+  DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be configured in .env}
+  DB_MAX_CONNECTIONS: ${DB_MAX_CONNECTIONS:-4}
+  QUEUE_CONNECTION: database
+  CACHE_STORE: database
+  TELEGRAM_API_BASE_URL: ${TELEGRAM_API_BASE_URL:-http://telegram-bot-api:8081}
+  DELIVERY_BOT_USERNAME: ${DELIVERY_BOT_USERNAME:-YasDL_Robot}
+  PYTHON_BINARY: ${PYTHON_BINARY:-python3}
+  PYTHON_WORKDIR: ${PYTHON_WORKDIR:-/app}
+  PROCESS_PATH: ${PROCESS_PATH:-/usr/local/bin:/usr/bin:/bin}
+  DOWNLOAD_TIMEOUT: ${DOWNLOAD_TIMEOUT:-3600}
+  PROCESS_TIMEOUT_SECONDS: ${PROCESS_TIMEOUT_SECONDS:-3900}
+  TELEGRAM_SEND_TIMEOUT_SECONDS: ${TELEGRAM_SEND_TIMEOUT_SECONDS:-7200}
+  CONCURRENT_FRAGMENTS: ${CONCURRENT_FRAGMENTS:-4}
+  MAX_DOWNLOAD_SIZE_BYTES: ${MAX_DOWNLOAD_SIZE_BYTES:-1990000000}
+  HANDOFF_TTL_MINUTES: ${HANDOFF_TTL_MINUTES:-30}
+  STAGING_TTL_MINUTES: ${STAGING_TTL_MINUTES:-60}
+  MAX_PENDING_JOBS_PER_USER: ${MAX_PENDING_JOBS_PER_USER:-2}
+  MAX_DOWNLOADS_PER_USER_PER_HOUR: ${MAX_DOWNLOADS_PER_USER_PER_HOUR:-10}
+  MAX_GLOBAL_PENDING_JOBS: ${MAX_GLOBAL_PENDING_JOBS:-4}
+  MAX_STAGING_BYTES: ${MAX_STAGING_BYTES:-3000000000}
+  STAGING_ROOT: ${STAGING_ROOT:-/data/staging}
+  STAGING_CONTAINER_PATH: ${STAGING_CONTAINER_PATH:-/data/staging}
+  BOT_POLL_TIMEOUT_SECONDS: ${BOT_POLL_TIMEOUT_SECONDS:-25}
+  BOT_POLL_RETRY_SECONDS: ${BOT_POLL_RETRY_SECONDS:-3}
+
+services:
+  database:
+    image: ${MARIADB_IMAGE:-mariadb:11.8}
+    command:
+      - --innodb-buffer-pool-size=64M
+      - --max-connections=12
+      - --performance-schema=OFF
+    environment:
+      MARIADB_DATABASE: ${MARIADB_DATABASE:-tgbot}
+      MARIADB_USER: ${MARIADB_USER:-tgbot}
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD:?MARIADB_PASSWORD must be configured in .env}
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?MARIADB_ROOT_PASSWORD must be configured in .env}
+    volumes:
+      - mariadb-data:${MARIADB_DATA_PATH:-/var/lib/mysql}
+    mem_limit: ${MARIADB_MEMORY_LIMIT:-192m}
+    memswap_limit: ${MARIADB_MEMORY_LIMIT:-192m}
+    cpus: ${MARIADB_CPUS:-0.10}
+    pids_limit: 96
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    logging: &bounded-logging
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
+
+  telegram-bot-api:
+    image: ${LOCAL_BOT_API_IMAGE:-aiogram/telegram-bot-api:latest}
+    environment:
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:?TELEGRAM_API_ID must be configured in .env}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:?TELEGRAM_API_HASH must be configured in .env}
+      TELEGRAM_LOCAL: "true"
+    volumes:
+      - telegram-api-data:${LOCAL_API_DATA_PATH:-/var/lib/telegram-bot-api}
+      - staging:${STAGING_CONTAINER_PATH:-/data/staging}:ro
+    mem_limit: ${LOCAL_API_MEMORY_LIMIT:-96m}
+    memswap_limit: ${LOCAL_API_MEMORY_LIMIT:-96m}
+    cpus: ${LOCAL_API_CPUS:-0.05}
+    pids_limit: 64
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8081"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 20s
+    logging: *bounded-logging
+
+  api:
+    image: ghcr.io/jooya98/tg-bot-api:${TG_BOT_IMAGE_TAG:-latest}
+    environment:
+      <<: *app-environment
+      APP_MODE: api
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: ${SERVER_PORT:-8080}
+      REQUESTER_BOT_TOKEN: ${REQUESTER_BOT_TOKEN:?REQUESTER_BOT_TOKEN must be configured in .env}
+      DELIVERY_BOT_TOKEN: ${DELIVERY_BOT_TOKEN:?DELIVERY_BOT_TOKEN must be configured in .env}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN must be configured in .env}
+      TELEGRAM_UPDATE_FORWARD_URL: ${TELEGRAM_UPDATE_FORWARD_URL:-http://127.0.0.1:8080/api/internal/telegram}
+    expose:
+      - "8080"
+    depends_on:
+      database:
+        condition: service_healthy
+      telegram-bot-api:
+        condition: service_healthy
+    mem_limit: ${API_MEMORY_LIMIT:-96m}
+    memswap_limit: ${API_MEMORY_LIMIT:-96m}
+    cpus: ${API_CPUS:-0.05}
+    pids_limit: 64
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "2", "http://127.0.0.1:8080/up"]
+      interval: 20s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+    logging: *bounded-logging
+
+  worker:
+    image: ghcr.io/jooya98/tg-bot-worker:${TG_BOT_IMAGE_TAG:-latest}
+    environment:
+      <<: *app-environment
+      APP_MODE: worker
+      REQUESTER_BOT_TOKEN: ${REQUESTER_BOT_TOKEN:?REQUESTER_BOT_TOKEN must be configured in .env}
+      ENABLE_PLUGINS: "false"
+      ENABLE_BROWSER_FALLBACK: "false"
+      USE_BROWSER_COOKIES: "false"
+      LOG_LEVEL: WARNING
+    volumes:
+      - staging:${STAGING_ROOT:-/data/staging}
+    depends_on:
+      database:
+        condition: service_healthy
+    mem_limit: ${WORKER_MEMORY_LIMIT:-256m}
+    memswap_limit: ${WORKER_MEMORY_LIMIT:-256m}
+    cpus: ${WORKER_CPUS:-0.20}
+    pids_limit: 96
+    restart: unless-stopped
+    command: ["queue:work", "--queue=media", "--concurrency=1", "--sleep=3"]
+    logging: *bounded-logging
+
+volumes:
+  mariadb-data:
+    name: ${DB_VOLUME_NAME:-tgbot-mariadb-data}
+  telegram-api-data:
+    name: ${BOT_API_VOLUME_NAME:-tgbot-telegram-api-data}
+  staging:
+    name: ${STAGING_VOLUME_NAME:-tgbot-staging}
